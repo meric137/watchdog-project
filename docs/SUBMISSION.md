@@ -1,8 +1,24 @@
-# Final submission checklist
+# Submission files
 
-- Confirm instructor permission if submitting individually rather than as a group of three. Record actual contributions only; do not attribute work to another student.
-- On Linux: `sudo apt install build-essential python3 git unzip`, then `make clean && make && make test`.
-- Create one public GitHub repository and keep it public until grading finishes. Use the actual contributors' accounts and descriptive commits. If this is a single-person submission, use the authorized student's own account and disclose the actual work and assistance.
-- Add the public URL, actual task allocation and full commit history to the report. Obtain history with `git log --pretty=format:"%h %an %ad %s" --date=short`.
-- Commit the final report, then include the final report commit's details in the submission record if necessary (a PDF cannot contain its own final commit hash). Confirm with the instructor if required.
-- Ensure repository and SABIS source files match. Include README, test results, sample log and final report. Do not submit placeholders as final information.
+The submission archive contains the final `main` commit from the public
+repository. Keep the repository public until grading is complete.
+[GitHub repository](https://github.com/meric137/watchdog-project)
+
+- `src/`, `include/`, `workers/`, and `Makefile` contain the C project.
+- `README.md` describes installation, operation, and testing.
+- `tests/` contains the Linux integration tests.
+- `docs/test-results.txt` records the build and test run.
+- `docs/sample-log.txt` contains a log from an actual run.
+- `docs/REPORT.pdf` contains the design, contribution table, and Git history
+  snapshot. The commit that adds the final report follows that snapshot.
+
+The assignment specifies a group of three. This project was prepared by one
+student. Instructor approval for an individual submission had yet to be
+obtained when the report was prepared.
+
+## Reproduce the archive from the final commit
+
+```sh
+git archive --format=zip --prefix=watchdog-project/ \
+  -o watchdog-project-submission.zip HEAD
+```

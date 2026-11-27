@@ -1,6 +1,7 @@
 #include "signal_manager.h"
 #include <sys/select.h>
 #include <stddef.h>
+#include <errno.h>
 
 volatile sig_atomic_t child_event = 0;
 volatile sig_atomic_t periodic_event = 0;
@@ -14,7 +15,8 @@ static void handle_signal(int signo) {
     if (signo == SIGCHLD) child_event = 1;
     else if (signo == SIGALRM) periodic_event = 1;
     else if (signo == SIGUSR1) status_event = 1;
-    else if (signo == SIGINT || signo == SIGTERM) shutdown_event = signo;
+    else if (!shutdown_event && (signo == SIGINT || signo == SIGTERM))
+        shutdown_event = signo;
 }
 
 int signals_init(void) {
@@ -34,7 +36,9 @@ int signals_init(void) {
 }
 
 int signals_wait(const struct timespec *timeout) {
-    return pselect(0, NULL, NULL, NULL, timeout, &wait_mask);
+    if (pselect(0, NULL, NULL, NULL, timeout, &wait_mask) == -1 && errno != EINTR)
+        return -1;
+    return 0;
 }
 
 int signals_shutdown_pending(void) {
@@ -49,9 +53,11 @@ int signals_shutdown_pending(void) {
 
 int signals_prepare_child(void) {
     struct sigaction action = {0};
-    action.sa_handler = SIG_DFL;
     sigemptyset(&action.sa_mask);
-    for (size_t i = 0; i < sizeof managed / sizeof managed[0]; ++i)
+    for (size_t i = 0; i < sizeof managed / sizeof managed[0]; ++i) {
+        // Terminal Ctrl+C reaches the whole process group, even before exec.
+        action.sa_handler = managed[i] == SIGINT ? SIG_IGN : SIG_DFL;
         if (sigaction(managed[i], &action, NULL) == -1) return -1;
+    }
     return sigprocmask(SIG_SETMASK, &wait_mask, NULL);
 }

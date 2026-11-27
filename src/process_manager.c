@@ -36,10 +36,10 @@ static Worker *find_worker(Worker workers[], pid_t pid) {
     return NULL;
 }
 
-int workers_reap(Worker workers[], bool shutting_down) {
+static int reap_workers(Worker workers[], bool shutting_down, int options) {
     int status;
     for (;;) {
-        pid_t pid = waitpid(-1, &status, WNOHANG | WUNTRACED | WCONTINUED);
+        pid_t pid = waitpid(-1, &status, options);
         if (pid == 0) return 0;
         if (pid == -1) {
             if (errno == EINTR) continue;
@@ -79,6 +79,14 @@ int workers_reap(Worker workers[], bool shutting_down) {
         log_event("RESTART name=%s attempt=%u/%d", w->name, w->restarts, MAX_RESTARTS);
         (void)worker_start(w);
     }
+}
+
+int workers_reap(Worker workers[], bool shutting_down) {
+    return reap_workers(workers, shutting_down, WNOHANG | WUNTRACED | WCONTINUED);
+}
+
+int workers_wait_for_exit(Worker workers[]) {
+    return reap_workers(workers, true, 0);
 }
 
 static const char *state_name(WorkerState state) {

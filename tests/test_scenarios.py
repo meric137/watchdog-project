@@ -33,7 +33,7 @@ class Scenario:
         self.tty = None
 
     def log(self):
-        return self.log_path.read_text() if self.log_path.exists() else ''
+        return self.log_path.read_text() if self.log_path.is_file() else ''
 
     def expect(self, pattern):
         return until(lambda: re.search(pattern, self.log(), re.MULTILINE))
@@ -118,16 +118,21 @@ def normal(s):
     a, b = s.worker('worker-1'), s.worker('worker-2')
     s.verify(a); s.verify(b)
     os.kill(s.pid, signal.SIGUSR1)
+    s.expect(r'STATUS_BEGIN active=2')
     s.expect(rf'STATUS name=worker-1 pid={a} state=RUNNING')
     s.expect(rf'STATUS name=worker-2 pid={b} state=RUNNING')
-    s.expect(r'PERIODIC_CHECK active=1')
+    s.expect(r'PERIODIC_CHECK active=2')
     s.expect(rf'EXIT name=worker-2 pid={b} code=0 outcome=normal')
     assert_gone(b)
+    s.expect(r'PERIODIC_CHECK active=1')
+    os.kill(s.pid, signal.SIGUSR1)
+    s.expect(r'STATUS name=worker-2 pid=0 state=EXITED restarts=0')
     assert 'RESTART name=worker-2' not in s.log()
     s.stop()
     assert_gone(a)
     s.expect(r'SHUTDOWN_BEGIN signal=15')
-    assert re.search(r'^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] WATCHDOG_START', s.log(), re.M)
+    s.expect(rf'SEND name=worker-1 pid={a} signal=15')
+    assert 'SHUTDOWN_TIMEOUT' not in s.log()
 
 
 def restart(s):
@@ -155,7 +160,11 @@ def stopped(s):
     s.expect(rf'STATUS name=worker-1 pid={a} state=STOPPED')
     s.signal_worker(a, signal.SIGCONT)
     s.expect(rf'CONTINUED name=worker-1 pid={a}')
+    s.signal_worker(a, signal.SIGSTOP)
+    until(lambda: s.log().count(f'STOPPED name=worker-1 pid={a}') == 2)
     s.stop(); assert_gone(a); assert_gone(b)
+    s.expect(rf'SEND name=worker-1 pid={a} signal={signal.SIGCONT.value}')
+    assert 'SHUTDOWN_TIMEOUT' not in s.log()
 
 
 def ctrl_c(s):
@@ -164,6 +173,8 @@ def ctrl_c(s):
     s.verify(a); s.verify(b)
     s.stop()
     s.expect(r'SHUTDOWN_BEGIN signal=2')
+    s.expect(rf'SEND name=worker-1 pid={a} signal=15')
+    s.expect(rf'SEND name=worker-2 pid={b} signal=15')
     assert 'RESTART name=' not in s.log()
     assert_gone(a); assert_gone(b)
 
@@ -177,9 +188,13 @@ def timeout(s):
         match = re.search(r'^SigIgn:\s*([0-9a-f]+)', Path(f'/proc/{a}/status').read_text(), re.M)
         return match and int(match[1], 16) & (1 << (signal.SIGTERM - 1))
     until(ignoring)
+    start = time.monotonic()
     s.stop()
+    assert time.monotonic() - start >= 2.9
     s.expect(r'SHUTDOWN_TIMEOUT escalating=SIGKILL')
     s.expect(rf'SEND name=worker-1 pid={a} signal=9')
+    s.expect(rf'SIGNAL_EXIT name=worker-1 pid={a} signal=9 outcome=shutdown')
+    assert f'SEND name=worker-2 pid={b} signal=9' not in s.log()
     assert_gone(a); assert_gone(b)
 
 
@@ -190,21 +205,63 @@ def exec_error(s):
     for name in ('worker-1', 'worker-2'):
         s.expect(rf'EXIT name={name} pid=\d+ code=127 outcome=unexpected')
         s.expect(rf'LIMIT name={name} restarts=3')
+        for attempt in range(4):
+            assert_gone(s.worker(name, attempt))
     s.stop()
 
 
+def logger_errors(s):
+    s.log_path.mkdir()
+    failed = subprocess.run(['./watchdog'], cwd=s.folder, capture_output=True,
+                            text=True, timeout=8)
+    assert failed.returncode == 1
+    assert 'watchdog.log:' in failed.stderr
+    s.log_path.rmdir()
+
+    # Writes to /dev/full always fail with ENOSPC on Linux.
+    s.log_path.symlink_to('/dev/full')
+    errors = s.folder / 'stderr.txt'
+    with errors.open('w') as stderr:
+        s.proc = subprocess.Popen(['./watchdog', '--normal-seconds', '60'],
+                                  cwd=s.folder, stdout=subprocess.DEVNULL,
+                                  stderr=stderr, start_new_session=True)
+    s.pid = s.proc.pid
+    children = Path(f'/proc/{s.pid}/task/{s.pid}/children')
+
+    def worker_pids():
+        pids = [int(pid) for pid in children.read_text().split()]
+        return pids if len(pids) == 2 else None
+
+    pids = until(worker_pids)
+    for pid in pids:
+        s.verify(pid)
+    s.proc.terminate()
+    assert s.proc.wait(timeout=8) == 1
+    s.pid = None
+    assert errors.read_text().count('watchdog: log write:') == 1
+    for pid in pids:
+        assert_gone(pid)
+
+
 for title, test in (
-    ('Normal operation, status, normal exit, SIGTERM and timestamps', normal),
+    ('Normal operation, SIGUSR1, SIGALRM, normal exit and SIGTERM', normal),
     ('Unexpected exit, exactly three restarts, restart limit', restart),
-    ('Stopped and continued state reporting', stopped),
+    ('Stopped and continued state reporting and shutdown of a stopped worker', stopped),
     ('Real terminal Ctrl+C and child reaping', ctrl_c),
     ('Graceful shutdown timeout and SIGKILL fallback', timeout),
     ('Nonzero exit (exec failure) and bounded restart', exec_error),
+    ('Log open and write failures and child reaping', logger_errors),
 ):
     with tempfile.TemporaryDirectory(prefix='watchdog-test-') as folder:
         scenario = Scenario(folder)
         try:
             test(scenario)
+            if scenario.log_path.is_file():
+                lines = scenario.log().splitlines()
+                assert lines and all(
+                    re.match(r'^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] \S', line)
+                    for line in lines
+                ), 'invalid log timestamp'
             print('PASS:', title, flush=True)
         except Exception:
             print(scenario.log(), flush=True)

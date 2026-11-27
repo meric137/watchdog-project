@@ -1,8 +1,29 @@
+Linux verification run, 2026-11-27 21:25:41 +03
+Ubuntu 24.04.5 LTS
+Linux 7.0.0-43-generic x86_64 GNU/Linux
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+GNU Make 4.3
+Python 3.12.3
+
+$ make clean
+rm -f src/main.o src/signal_manager.o src/process_manager.o src/logger.o workers/worker.o watchdog worker watchdog.log
+
+$ make
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L -Iinclude  -c -o src/main.o src/main.c
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L -Iinclude  -c -o src/signal_manager.o src/signal_manager.c
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L -Iinclude  -c -o src/process_manager.o src/process_manager.c
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L -Iinclude  -c -o src/logger.o src/logger.c
+cc  -o watchdog src/main.o src/signal_manager.o src/process_manager.o src/logger.o
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_POSIX_C_SOURCE=200809L -Iinclude  -c -o workers/worker.o workers/worker.c
+cc  -o worker workers/worker.o
+
+$ make test
 ./tests/test_scenarios.sh
-PASS: Normal operation, status, normal exit, SIGTERM and timestamps
+PASS: Normal operation, SIGUSR1, SIGALRM, normal exit and SIGTERM
 PASS: Unexpected exit, exactly three restarts, restart limit
-PASS: Stopped and continued state reporting
+PASS: Stopped and continued state reporting and shutdown of a stopped worker
 PASS: Real terminal Ctrl+C and child reaping
 PASS: Graceful shutdown timeout and SIGKILL fallback
 PASS: Nonzero exit (exec failure) and bounded restart
+PASS: Log open and write failures and child reaping
 All integration tests passed.

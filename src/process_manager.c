@@ -132,7 +132,7 @@ static const char *state_name(WorkerState state) {
 }
 
 void workers_report(const Worker workers[]) {
-    log_event("STATUS_BEGIN");
+    log_event("STATUS_BEGIN active=%d", workers_active(workers));
     for (int i = 0; i < WORKER_COUNT; ++i)
         log_event("STATUS name=%s pid=%ld state=%s restarts=%u", workers[i].name,
                   (long)workers[i].pid, state_name(workers[i].state), workers[i].restarts);

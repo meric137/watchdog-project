@@ -123,6 +123,6 @@ int main(int argc, char *argv[]) {
     if (!result && monitor_workers(workers) == -1) result = 1;
     if (shutdown_workers(workers) == -1) result = 1;
     log_event("WATCHDOG_EXIT code=%d", result);
-    logger_close();
+    if (logger_close() == -1) result = 1;
     return result;
 }

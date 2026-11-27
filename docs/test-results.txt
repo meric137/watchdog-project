@@ -1,0 +1,8 @@
+./tests/test_scenarios.sh
+PASS: Normal operation, status, normal exit, SIGTERM and timestamps
+PASS: Unexpected exit, exactly three restarts, restart limit
+PASS: Stopped and continued state reporting
+PASS: Real terminal Ctrl+C and child reaping
+PASS: Graceful shutdown timeout and SIGKILL fallback
+PASS: Nonzero exit (exec failure) and bounded restart
+All integration tests passed.

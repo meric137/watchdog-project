@@ -1,0 +1,7 @@
+*.o
+*.log
+/watchdog
+/worker
+__pycache__/
+/sisprog_2026_2027_fall_project1.pdf
+/watchdog-project-submission.zip

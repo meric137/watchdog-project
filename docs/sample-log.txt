@@ -1,0 +1,19 @@
+[2026-11-27 15:39:26] WATCHDOG_START pid=618
+[2026-11-27 15:39:26] START name=worker-1 pid=619 restarts=0
+[2026-11-27 15:39:26] START name=worker-2 pid=620 restarts=0
+[2026-11-27 15:39:27] PERIODIC_CHECK active=1
+[2026-11-27 15:39:27] STATUS_BEGIN
+[2026-11-27 15:39:27] STATUS name=worker-1 pid=619 state=RUNNING restarts=0
+[2026-11-27 15:39:27] STATUS name=worker-2 pid=620 state=RUNNING restarts=0
+[2026-11-27 15:39:27] STATUS_END
+[2026-11-27 15:39:28] SIGNAL_EXIT name=worker-1 pid=619 signal=9 outcome=unexpected
+[2026-11-27 15:39:28] RESTART name=worker-1 attempt=1/3
+[2026-11-27 15:39:28] START name=worker-1 pid=621 restarts=1
+[2026-11-27 15:39:28] PERIODIC_CHECK active=1
+[2026-11-27 15:39:29] PERIODIC_CHECK active=1
+[2026-11-27 15:39:29] EXIT name=worker-2 pid=620 code=0 outcome=normal
+[2026-11-27 15:39:30] PERIODIC_CHECK active=1
+[2026-11-27 15:39:31] SHUTDOWN_BEGIN signal=15 timeout=3
+[2026-11-27 15:39:31] SEND name=worker-1 pid=621 signal=15
+[2026-11-27 15:39:31] EXIT name=worker-1 pid=621 code=0 outcome=normal
+[2026-11-27 15:39:31] WATCHDOG_EXIT code=0

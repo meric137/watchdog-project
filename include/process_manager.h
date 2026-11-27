@@ -21,5 +21,5 @@ int workers_reap(Worker workers[], bool shutting_down);
 int workers_wait_for_exit(Worker workers[]);
 void workers_report(const Worker workers[]);
 void workers_signal(const Worker workers[], int signal_number);
-bool workers_active(const Worker workers[]);
+int workers_active(const Worker workers[]);
 #endif

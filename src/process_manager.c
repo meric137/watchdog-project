@@ -12,28 +12,51 @@ void workers_init(Worker workers[], const char *seconds, bool stubborn) {
     workers[1] = (Worker){"worker-2", "normal", seconds, 0, 0, NOT_STARTED};
 }
 
-int worker_start(Worker *worker) {
+static int start_worker(Worker *worker, bool restarting) {
+    if (signals_shutdown_pending()) return 0;
+
     pid_t pid = fork();
-    if (pid == -1) {
-        log_event("FORK_ERROR name=%s error=%s", worker->name, strerror(errno));
-        worker->state = FAILED;
-        return -1;
-    }
     if (pid == 0) {
         if (signals_prepare_child() == -1) _exit(126);
         execl("./worker", "worker", worker->mode, worker->seconds, (char *)NULL);
         _exit(127);
     }
+    int fork_error = errno;
+    if (restarting) {
+        ++worker->restarts;
+        log_event("RESTART name=%s attempt=%u/%d", worker->name, worker->restarts,
+                  MAX_RESTARTS);
+    }
+    if (pid == -1) {
+        worker->state = FAILED;
+        log_event("FORK_ERROR name=%s error=%s", worker->name, strerror(fork_error));
+        return -1;
+    }
+
     worker->pid = pid;
     worker->state = RUNNING;
     log_event("START name=%s pid=%ld restarts=%u", worker->name, (long)pid, worker->restarts);
     return 0;
 }
 
+int worker_start(Worker *worker) {
+    return start_worker(worker, false);
+}
+
 static Worker *find_worker(Worker workers[], pid_t pid) {
     for (int i = 0; i < WORKER_COUNT; ++i)
         if (workers[i].pid == pid) return &workers[i];
     return NULL;
+}
+
+static void send_signal(const Worker *worker, int signo) {
+    if (kill(worker->pid, signo) == 0) {
+        log_event("SEND name=%s pid=%ld signal=%d", worker->name, (long)worker->pid,
+                  signo);
+    } else if (errno != ESRCH) {
+        log_event("KILL_ERROR name=%s pid=%ld signal=%d error=%s", worker->name,
+                  (long)worker->pid, signo, strerror(errno));
+    }
 }
 
 static int reap_workers(Worker workers[], bool shutting_down, int options) {
@@ -43,7 +66,16 @@ static int reap_workers(Worker workers[], bool shutting_down, int options) {
         if (pid == 0) return 0;
         if (pid == -1) {
             if (errno == EINTR) continue;
-            if (errno == ECHILD) return 0;
+            if (errno == ECHILD) {
+                if (!workers_active(workers)) return 0;
+                // The kernel has no children to match these recorded PIDs.
+                for (int i = 0; i < WORKER_COUNT; ++i) {
+                    if (workers[i].pid > 0) {
+                        workers[i].pid = 0;
+                        workers[i].state = FAILED;
+                    }
+                }
+            }
             log_event("WAIT_ERROR error=%s", strerror(errno));
             return -1;
         }
@@ -53,7 +85,7 @@ static int reap_workers(Worker workers[], bool shutting_down, int options) {
             w->state = STOPPED;
             log_event("STOPPED name=%s pid=%ld signal=%d", w->name, (long)pid, WSTOPSIG(status));
             // A stopped child cannot handle SIGTERM until continued.
-            if (shutting_down) (void)kill(pid, SIGCONT);
+            if (shutting_down) send_signal(w, SIGCONT);
             continue;
         }
         if (WIFCONTINUED(status)) {
@@ -75,9 +107,7 @@ static int reap_workers(Worker workers[], bool shutting_down, int options) {
             log_event("LIMIT name=%s restarts=%u", w->name, w->restarts);
             continue;
         }
-        ++w->restarts;
-        log_event("RESTART name=%s attempt=%u/%d", w->name, w->restarts, MAX_RESTARTS);
-        (void)worker_start(w);
+        (void)start_worker(w, true);
     }
 }
 
@@ -111,19 +141,16 @@ void workers_report(const Worker workers[]) {
 
 void workers_signal(const Worker workers[], int signo) {
     for (int i = 0; i < WORKER_COUNT; ++i) {
-        pid_t pid = workers[i].pid;
-        if (pid <= 0) continue;
-        if (kill(pid, signo) == 0)
-            log_event("SEND name=%s pid=%ld signal=%d", workers[i].name, (long)pid, signo);
-        else if (errno != ESRCH)
-            log_event("KILL_ERROR name=%s pid=%ld error=%s", workers[i].name, (long)pid, strerror(errno));
+        if (workers[i].pid <= 0) continue;
+        send_signal(&workers[i], signo);
         if (signo == SIGTERM && workers[i].state == STOPPED)
-            (void)kill(pid, SIGCONT);
+            send_signal(&workers[i], SIGCONT);
     }
 }
 
-bool workers_active(const Worker workers[]) {
+int workers_active(const Worker workers[]) {
+    int count = 0;
     for (int i = 0; i < WORKER_COUNT; ++i)
-        if (workers[i].pid > 0) return true;
-    return false;
+        if (workers[i].pid > 0) ++count;
+    return count;
 }

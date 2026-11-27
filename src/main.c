@@ -118,7 +118,6 @@ int main(int argc, char *argv[]) {
     fflush(stdout);
     int result = 0;
     for (int i = 0; i < WORKER_COUNT; ++i) {
-        if (signals_shutdown_pending()) break;
         if (worker_start(&workers[i]) == -1) { result = 1; break; }
     }
     if (!result && monitor_workers(workers) == -1) result = 1;

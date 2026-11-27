@@ -8,8 +8,18 @@
 #include <string.h>
 
 void workers_init(Worker workers[], const char *seconds, bool stubborn) {
-    workers[0] = (Worker){"worker-1", stubborn ? "stubborn" : "persistent", "0", 0, 0, NOT_STARTED};
-    workers[1] = (Worker){"worker-2", "normal", seconds, 0, 0, NOT_STARTED};
+    workers[0] = (Worker){
+        .name = "worker-1",
+        .mode = stubborn ? "stubborn" : "persistent",
+        .seconds = "0",
+        .state = NOT_STARTED
+    };
+    workers[1] = (Worker){
+        .name = "worker-2",
+        .mode = "normal",
+        .seconds = seconds,
+        .state = NOT_STARTED
+    };
 }
 
 static int start_worker(Worker *worker, bool restarting) {
@@ -17,6 +27,7 @@ static int start_worker(Worker *worker, bool restarting) {
 
     pid_t pid = fork();
     if (pid == 0) {
+        // _exit avoids flushing the parent's inherited streams on failure.
         if (signals_prepare_child() == -1) _exit(126);
         execl("./worker", "worker", worker->mode, worker->seconds, (char *)NULL);
         _exit(127);
@@ -79,35 +90,42 @@ static int reap_workers(Worker workers[], bool shutting_down, int options) {
             log_event("WAIT_ERROR error=%s", strerror(errno));
             return -1;
         }
-        Worker *w = find_worker(workers, pid);
-        if (!w) continue;
+        Worker *worker = find_worker(workers, pid);
+        if (!worker) continue;
         if (WIFSTOPPED(status)) {
-            w->state = STOPPED;
-            log_event("STOPPED name=%s pid=%ld signal=%d", w->name, (long)pid, WSTOPSIG(status));
+            worker->state = STOPPED;
+            log_event("STOPPED name=%s pid=%ld signal=%d", worker->name, (long)pid,
+                      WSTOPSIG(status));
             // A stopped child cannot handle SIGTERM until continued.
-            if (shutting_down) send_signal(w, SIGCONT);
+            if (shutting_down) send_signal(worker, SIGCONT);
             continue;
         }
         if (WIFCONTINUED(status)) {
-            w->state = RUNNING;
-            log_event("CONTINUED name=%s pid=%ld", w->name, (long)pid);
+            worker->state = RUNNING;
+            log_event("CONTINUED name=%s pid=%ld", worker->name, (long)pid);
             continue;
         }
-        bool normal = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-        if (WIFEXITED(status))
-            log_event("EXIT name=%s pid=%ld code=%d outcome=%s", w->name, (long)pid, WEXITSTATUS(status), normal ? "normal" : "unexpected");
-        else if (WIFSIGNALED(status))
-            log_event("SIGNAL_EXIT name=%s pid=%ld signal=%d outcome=%s", w->name, (long)pid, WTERMSIG(status), shutting_down ? "shutdown" : "unexpected");
-        else continue;
-        w->pid = 0;
-        w->state = normal ? EXITED : FAILED;
+        bool normal = false;
+        if (WIFEXITED(status)) {
+            int code = WEXITSTATUS(status);
+            normal = code == 0;
+            log_event("EXIT name=%s pid=%ld code=%d outcome=%s", worker->name, (long)pid,
+                      code, normal ? "normal" : "unexpected");
+        } else if (WIFSIGNALED(status)) {
+            log_event("SIGNAL_EXIT name=%s pid=%ld signal=%d outcome=%s", worker->name,
+                      (long)pid, WTERMSIG(status), shutting_down ? "shutdown" : "unexpected");
+        } else {
+            continue;
+        }
+        worker->pid = 0;
+        worker->state = normal ? EXITED : FAILED;
         if (normal || shutting_down || signals_shutdown_pending()) continue;
-        if (w->restarts >= MAX_RESTARTS) {
-            w->state = LIMIT_REACHED;
-            log_event("LIMIT name=%s restarts=%u", w->name, w->restarts);
+        if (worker->restarts >= MAX_RESTARTS) {
+            worker->state = LIMIT_REACHED;
+            log_event("LIMIT name=%s restarts=%u", worker->name, worker->restarts);
             continue;
         }
-        (void)start_worker(w, true);
+        (void)start_worker(worker, true);
     }
 }
 

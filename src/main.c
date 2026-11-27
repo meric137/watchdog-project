@@ -7,12 +7,15 @@
 #include <errno.h>
 #include <unistd.h>
 
-static int remaining(const struct timespec *deadline, struct timespec *left) {
+static int remaining_time(const struct timespec *deadline, struct timespec *left) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) == -1) return -1;
     left->tv_sec = deadline->tv_sec - now.tv_sec;
     left->tv_nsec = deadline->tv_nsec - now.tv_nsec;
-    if (left->tv_nsec < 0) { --left->tv_sec; left->tv_nsec += 1000000000L; }
+    if (left->tv_nsec < 0) {
+        --left->tv_sec;
+        left->tv_nsec += 1000000000L;
+    }
     return left->tv_sec < 0 || (left->tv_sec == 0 && left->tv_nsec == 0) ? 0 : 1;
 }
 
@@ -54,6 +57,7 @@ static int shutdown_workers(Worker workers[]) {
     workers_signal(workers, SIGTERM);
 
     int result = 0;
+    // Wall-clock changes must not shorten or extend the shutdown timeout.
     struct timespec deadline;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) == -1) {
         perror("clock_gettime");
@@ -69,7 +73,7 @@ static int shutdown_workers(Worker workers[]) {
             if (!workers_active(workers)) return 0;
 
             struct timespec left;
-            int time_left = remaining(&deadline, &left);
+            int time_left = remaining_time(&deadline, &left);
             if (time_left == 0) break;
             if (time_left == -1) {
                 perror("clock_gettime");
@@ -96,21 +100,30 @@ int main(int argc, char *argv[]) {
     const char *seconds = "15";
     bool stubborn = false;
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--stubborn") == 0) stubborn = true;
-        else if (strcmp(argv[i], "--normal-seconds") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--stubborn") == 0) {
+            stubborn = true;
+        } else if (strcmp(argv[i], "--normal-seconds") == 0 && i + 1 < argc) {
             char *end;
             errno = 0;
             seconds = argv[++i];
             long n = strtol(seconds, &end, 10);
             if (errno || end == seconds || *end || n < 1 || n > 86400) {
-                fputs("--normal-seconds must be 1..86400\n", stderr); return 2;
+                fputs("--normal-seconds must be 1..86400\n", stderr);
+                return 2;
             }
         } else {
-            fputs("Usage: ./watchdog [--normal-seconds N] [--stubborn]\n", stderr); return 2;
+            fputs("Usage: ./watchdog [--normal-seconds N] [--stubborn]\n", stderr);
+            return 2;
         }
     }
-    if (signals_init() == -1) { perror("signals_init"); return 1; }
-    if (logger_open("watchdog.log") == -1) { perror("watchdog.log"); return 1; }
+    if (signals_init() == -1) {
+        perror("signals_init");
+        return 1;
+    }
+    if (logger_open("watchdog.log") == -1) {
+        perror("watchdog.log");
+        return 1;
+    }
     Worker workers[WORKER_COUNT];
     workers_init(workers, seconds, stubborn);
     log_event("WATCHDOG_START pid=%ld", (long)getpid());
@@ -118,7 +131,10 @@ int main(int argc, char *argv[]) {
     fflush(stdout);
     int result = 0;
     for (int i = 0; i < WORKER_COUNT; ++i) {
-        if (worker_start(&workers[i]) == -1) { result = 1; break; }
+        if (worker_start(&workers[i]) == -1) {
+            result = 1;
+            break;
+        }
     }
     if (!result && monitor_workers(workers) == -1) result = 1;
     if (shutdown_workers(workers) == -1) result = 1;

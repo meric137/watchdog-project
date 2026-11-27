@@ -3,10 +3,11 @@
 #include <stddef.h>
 #include <errno.h>
 
-volatile sig_atomic_t child_event = 0;
-volatile sig_atomic_t periodic_event = 0;
-volatile sig_atomic_t status_event = 0;
-volatile sig_atomic_t shutdown_event = 0;
+volatile sig_atomic_t child_event;
+volatile sig_atomic_t periodic_event;
+volatile sig_atomic_t status_event;
+
+static volatile sig_atomic_t shutdown_event;
 static sigset_t watched;
 static sigset_t wait_mask;
 static const int managed[] = {SIGCHLD, SIGUSR1, SIGINT, SIGTERM, SIGALRM};
@@ -23,7 +24,7 @@ int signals_init(void) {
     sigemptyset(&watched);
     for (size_t i = 0; i < sizeof managed / sizeof managed[0]; ++i)
         sigaddset(&watched, managed[i]);
-    // Block managed signals during ordinary control flow; pselect unblocks atomically.
+    // Keep managed signals blocked while the main loop handles events.
     if (sigprocmask(SIG_BLOCK, &watched, &wait_mask) == -1) return -1;
     struct sigaction action = {0};
     action.sa_handler = handle_signal;
@@ -36,6 +37,7 @@ int signals_init(void) {
 }
 
 int signals_wait(const struct timespec *timeout) {
+    // pselect changes the mask and waits in one step.
     if (pselect(0, NULL, NULL, NULL, timeout, &wait_mask) == -1 && errno != EINTR)
         return -1;
     return 0;
@@ -43,6 +45,7 @@ int signals_wait(const struct timespec *timeout) {
 
 int signals_shutdown_pending(void) {
     if (shutdown_event) return shutdown_event;
+    // A blocked request may be pending before its handler has run.
     sigset_t pending;
     if (sigpending(&pending) == 0) {
         if (sigismember(&pending, SIGTERM) == 1) return SIGTERM;

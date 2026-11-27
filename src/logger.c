@@ -25,6 +25,7 @@ int logger_open(const char *path) {
 }
 
 static void log_write_error(void) {
+    // Report the first failure and let the supervisor continue reaping children.
     write_failed = true;
     perror("watchdog: log write");
 }

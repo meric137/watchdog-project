@@ -6,7 +6,11 @@
 #include <unistd.h>
 
 static volatile sig_atomic_t stop_requested;
-static void stop_handler(int signo) { (void)signo; stop_requested = 1; }
+
+static void stop_handler(int signo) {
+    (void)signo;
+    stop_requested = 1;
+}
 
 int main(int argc, char *argv[]) {
     if (argc != 3) return 2;
@@ -17,15 +21,16 @@ int main(int argc, char *argv[]) {
     // The supervisor handles terminal Ctrl+C and then sends SIGTERM.
     action.sa_handler = SIG_IGN;
     if (sigaction(SIGINT, &action, NULL) == -1) return 1;
-    int normal = strcmp(argv[1], "normal") == 0;
+    int timed_exit = strcmp(argv[1], "normal") == 0;
     long seconds = strtol(argv[2], NULL, 10);
     struct timespec start, now;
     if (clock_gettime(CLOCK_MONOTONIC, &start) == -1) return 1;
     while (!stop_requested) {
-        if (normal) {
+        if (timed_exit) {
             if (clock_gettime(CLOCK_MONOTONIC, &now) == -1) return 1;
-            if (now.tv_sec - start.tv_sec > seconds ||
-                (now.tv_sec - start.tv_sec == seconds && now.tv_nsec >= start.tv_nsec)) return 0;
+            time_t elapsed = now.tv_sec - start.tv_sec;
+            if (elapsed > seconds || (elapsed == seconds && now.tv_nsec >= start.tv_nsec))
+                return 0;
         }
         struct timespec delay = {0, 100000000L};
         if (nanosleep(&delay, NULL) == -1 && errno != EINTR) return 1;
